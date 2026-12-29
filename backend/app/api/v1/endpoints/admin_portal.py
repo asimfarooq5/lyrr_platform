@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.rate_limit import limiter
-from app.core.security import verify_password, create_access_token, decode_token, get_password_hash
+from app.core.security import verify_password, create_access_token, decode_token, get_password_hash, matches_password, password_fingerprint
 from app.core.csrf import generate_csrf_token, verify_csrf_token, revoke_csrf_tokens
 from app.models.user import User
 from app.models.book import Book, BookMedia, BookStatus, Chapter
@@ -126,7 +126,10 @@ async def _get_admin(request: Request, db: AsyncSession) -> Optional[User]:
         if payload and payload.get("type") == "admin":
             result = await db.execute(select(User).where(User.id == payload["sub"]))
             user = result.scalar_one_or_none()
-            if user and user.is_admin:
+            if (
+                user and user.is_active and user.is_admin
+                and matches_password(payload, user.hashed_password)
+            ):
                 return user
     except Exception:
         pass
@@ -198,9 +201,16 @@ async def login(request: Request, username: str = Form(...), password: str = For
                 db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(User).where(User.email == username))
     user = result.scalar_one_or_none()
-    if not user or not user.is_admin or not verify_password(password, user.hashed_password):
+    if (
+        not user or not user.is_active or not user.is_admin
+        or not verify_password(password, user.hashed_password)
+    ):
         return templates.TemplateResponse(request, "admin/login.html", {"request": request, "error": "Invalid credentials"})
-    token = create_access_token(data={"sub": user.id, "type": "admin"})
+    token = create_access_token(data={
+        "sub": user.id,
+        "type": "admin",
+        "pwd": password_fingerprint(user.hashed_password),
+    })
     resp = RedirectResponse(url="/admin/dashboard", status_code=302)
     resp.set_cookie(key="admin_token", value=token, httponly=True, max_age=3600, path="/admin",
                     samesite="lax")

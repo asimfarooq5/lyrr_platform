@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'data/services/auth_service.dart';
 import 'providers/app_providers.dart';
 import 'presentation/screens/splash_screen.dart';
 import 'presentation/screens/auth/login_screen.dart';
@@ -112,6 +113,7 @@ class AppNavigator extends ConsumerStatefulWidget {
 
 class _AppNavigatorState extends ConsumerState<AppNavigator> {
   bool _isLoading = true;
+  bool _wasAuthenticated = false;
 
   @override
   void initState() {
@@ -132,6 +134,16 @@ class _AppNavigatorState extends ConsumerState<AppNavigator> {
 
   @override
   Widget build(BuildContext context) {
+    // The session can end while a book or another screen is open on top of
+    // this one; close those so the login screen is visible.
+    ref.listen<AuthService>(authServiceProvider, (_, auth) {
+      if (_wasAuthenticated && !auth.isAuthenticated) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      _wasAuthenticated = auth.isAuthenticated;
+    });
+    _wasAuthenticated = ref.read(authServiceProvider).isAuthenticated;
+
     if (_isLoading) {
       return const SplashScreen();
     }

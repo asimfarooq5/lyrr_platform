@@ -150,6 +150,8 @@ class ApiClient {
           .timeout(AppConfig.apiTimeout);
 
       return _handleResponse<T>(response, parser);
+    } on ApiException {
+      rethrow;
     } on SocketException catch (e) {
       _throwSocketError(e, path: path, method: 'GET');
     } on TimeoutException catch (_) {
@@ -196,6 +198,8 @@ class ApiClient {
           .timeout(AppConfig.apiTimeout);
 
       return _handleResponse<T>(response, parser);
+    } on ApiException {
+      rethrow;
     } on SocketException catch (e) {
       _throwSocketError(e, path: path, method: 'POST');
     } on TimeoutException catch (_) {
@@ -236,6 +240,8 @@ class ApiClient {
           .timeout(AppConfig.apiTimeout);
 
       return _handleResponse<T>(response, parser);
+    } on ApiException {
+      rethrow;
     } on SocketException catch (e) {
       _throwSocketError(e, path: path, method: 'PUT');
     } on TimeoutException catch (_) {
@@ -271,6 +277,8 @@ class ApiClient {
           .timeout(AppConfig.apiTimeout);
 
       return _handleResponse<T>(response, parser);
+    } on ApiException {
+      rethrow;
     } on SocketException catch (e) {
       _throwSocketError(e, path: path, method: 'DELETE');
     } on TimeoutException catch (_) {
@@ -333,6 +341,10 @@ class ApiClient {
       final parsedData = parser != null ? parser(data) : (data is T ? data : data as T);
       return ApiResponse.success(parsedData, statusCode: statusCode);
     } else if (statusCode == 401) {
+      final sent = response.request?.headers['Authorization'];
+      if (sent != null) {
+        unawaited(_authService.handleRejectedToken(sent.replaceFirst('Bearer ', '')));
+      }
       final error = _parseError(response.body);
       final msg = _detailText(error['detail'] ?? error['message'], fallback: 'Session expired. Please login again.');
       throw ApiException(msg, statusCode: 401);

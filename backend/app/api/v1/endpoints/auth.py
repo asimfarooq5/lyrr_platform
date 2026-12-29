@@ -7,13 +7,12 @@ from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
 from datetime import timedelta
-import hmac
 
 from app.core.database import get_db
 from app.core.security import (
     verify_password, get_password_hash, create_access_token,
     create_refresh_token, decode_token, generate_device_fingerprint,
-    password_fingerprint
+    matches_password, password_fingerprint
 )
 from app.core.config import settings
 from app.core.rate_limit import limiter
@@ -27,6 +26,10 @@ from app.schemas.auth import (
 router = APIRouter()
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+
+def _session_claims(user: User) -> dict:
+    return {"sub": user.id, "pwd": password_fingerprint(user.hashed_password)}
 
 
 async def get_current_user(
@@ -52,6 +55,10 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     
     if user is None or not user.is_active:
+        raise credentials_exception
+
+    # Signed in before the password was changed.
+    if not matches_password(payload, user.hashed_password):
         raise credentials_exception
     
     return user
@@ -163,8 +170,8 @@ async def login(
         )
     
     # Create tokens
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
     
     return {
         "access_token": access_token,
@@ -198,8 +205,8 @@ async def login_form(
             detail="Account is deactivated"
         )
     
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
     
     return {
         "access_token": access_token,
@@ -234,10 +241,16 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive"
         )
+
+    if not matches_password(payload, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token"
+        )
     
     # Create new tokens
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
     
     return {
         "access_token": access_token,
@@ -309,9 +322,7 @@ async def reset_password(
     user_id = payload.get("sub")
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if not user or not hmac.compare_digest(
-        str(payload.get("pwd", "")), password_fingerprint(user.hashed_password)
-    ):
+    if not user or not matches_password(payload, user.hashed_password):
         raise HTTPException(status_code=400, detail="Invalid or expired reset token")
 
     user.hashed_password = get_password_hash(data.new_password)
@@ -367,8 +378,8 @@ async def social_login(
     elif not user.is_active:
         raise HTTPException(status_code=403, detail="Account is deactivated")
 
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
 
     return {
         "access_token": access_token,

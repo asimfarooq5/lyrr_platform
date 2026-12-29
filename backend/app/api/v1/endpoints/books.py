@@ -131,7 +131,7 @@ async def get_book(
     # the text so the reader can play the clip that belongs to the open chapter.
     # The URL carries a short-lived book-scoped token: players cannot send an
     # Authorization header, and this keeps working when media auth is enforced.
-    media_token = create_media_token(book_id, current_user.id)
+    media_token = create_media_token(book_id, current_user.id, current_user.hashed_password)
     chapter_audio = {
         m.chapter_id: (
             f"{m.audio_url}{'&' if '?' in m.audio_url else '?'}token={media_token}"
@@ -328,7 +328,7 @@ async def get_license(
     # Minted fresh here (rather than reusing the access token) so a URL that
     # leaks into a log expires quickly and can only ever fetch this one book.
     if audio_url:
-        media_token = create_media_token(book_id, current_user.id)
+        media_token = create_media_token(book_id, current_user.id, current_user.hashed_password)
         separator = "&" if "?" in audio_url else "?"
         audio_url = f"{audio_url}{separator}token={media_token}"
     
