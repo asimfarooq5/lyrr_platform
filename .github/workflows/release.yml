@@ -10,6 +10,11 @@ permissions:
   contents: write
   packages: write
 
+# Pinned: newer stable releases raise the minimum Gradle version and break the
+# Android build. Upgrade together with frontend/android.
+env:
+  FLUTTER_VERSION: "3.47.8"
+
 jobs:
   build-release-apk:
     name: Build & Publish Release Assets
@@ -29,6 +34,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: Install dependencies
@@ -36,8 +42,23 @@ jobs:
           cd frontend
           flutter pub get
 
+      # Refuse to publish an APK signed with a throwaway debug key: users could
+      # never update from it.
       - name: Build Release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_FILE: release.jks
         run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Release signing secret $name is not set"
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > frontend/android/release.jks
           cd frontend
           flutter build apk --release --dart-define=API_BASE_URL=http://100.27.229.125:8080/api/v1
           mkdir -p ../dist

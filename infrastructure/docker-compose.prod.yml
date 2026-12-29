@@ -25,6 +25,32 @@ services:
       - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
       - S3_BUCKET=${S3_BUCKET:-lyrr-media}
+      # Only nginx can reach this container, so its client IP header is trusted;
+      # without it every user shares one rate limit.
+      - FORWARDED_ALLOW_IPS=*
+      # OTP and password reset delivery; set VERIFICATION_MODE=live with SMTP_*
+      - VERIFICATION_MODE=${VERIFICATION_MODE:-sandbox}
+      - FRONTEND_URL=${FRONTEND_URL:?FRONTEND_URL must be set to the public address of this server}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_USE_TLS=${SMTP_USE_TLS:-true}
+      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL:-no-reply@lyrr.app}
+      - SMTP_FROM_NAME=${SMTP_FROM_NAME:-LYRR}
+      - SMS_API_URL=${SMS_API_URL:-}
+      - SMS_API_KEY=${SMS_API_KEY:-}
+      - SMS_SENDER_ID=${SMS_SENDER_ID:-LYRR}
+      # Payments; sandbox confirms without charging, set PAYMENT_MODE=live
+      - PAYMENT_MODE=${PAYMENT_MODE:-sandbox}
+      - PUBLIC_API_URL=${PUBLIC_API_URL:-http://localhost:8000}
+      - CAMPAY_BASE_URL=${CAMPAY_BASE_URL:-https://demo.campay.net/api}
+      - CAMPAY_PERMANENT_TOKEN=${CAMPAY_PERMANENT_TOKEN:-}
+      - CAMPAY_USERNAME=${CAMPAY_USERNAME:-}
+      - CAMPAY_PASSWORD=${CAMPAY_PASSWORD:-}
+      - CAMPAY_WEBHOOK_KEY=${CAMPAY_WEBHOOK_KEY:-}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
     depends_on:
       db:
         condition: service_healthy

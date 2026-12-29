@@ -7,7 +7,9 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.exceptions import RequestValidationError, HTTPException as StarletteHTTPException
+from fastapi.responses import FileResponse
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from app.core.config import settings
 from app.core.database import init_db, close_db
@@ -34,6 +36,8 @@ from app.core.logging import setup_logging
 import logging
 
 logger = logging.getLogger(__name__)
+
+TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 
 @asynccontextmanager
@@ -113,6 +117,16 @@ async def health_check():
         "version": "1.0.0",
         "environment": settings.ENVIRONMENT,
     }
+
+
+@app.get("/reset-password", include_in_schema=False)
+async def reset_password_page():
+    """Page the emailed password reset link opens."""
+    return FileResponse(
+        TEMPLATES_DIR / "reset_password.html",
+        media_type="text/html",
+        headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"},
+    )
 
 
 @app.get("/")

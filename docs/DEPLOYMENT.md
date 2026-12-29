@@ -122,6 +122,7 @@ ENCRYPTION_KEY=$(openssl rand -hex 16)
 DEBUG=false
 ENVIRONMENT=production
 CORS_ORIGINS=["http://100.27.229.125:8080"]
+FRONTEND_URL=http://100.27.229.125   # address nginx serves (port 80); password reset links open here
 ```
 
 ### 4.2 Build and start the full stack

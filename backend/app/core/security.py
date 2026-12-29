@@ -66,6 +66,16 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     return encoded_jwt
 
 
+def password_fingerprint(hashed_password: Optional[str]) -> str:
+    """Identify the current password without revealing its hash.
+
+    Reset tokens carry it, so a link stops working once the password changes.
+    """
+    return hmac.new(
+        settings.SECRET_KEY.encode(), (hashed_password or "").encode(), hashlib.sha256
+    ).hexdigest()
+
+
 def create_refresh_token(data: Dict[str, Any]) -> str:
     """Create JWT refresh token"""
     to_encode = data.copy()
