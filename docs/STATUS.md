@@ -102,7 +102,7 @@ Disk is at 98% — new images or large uploads will need the volume resized.
 | **Domain + HTTPS** | Runs on the server address over plain HTTP. No domain is registered, by request. |
 | **Campay live keys** | Payments settle in sandbox — nothing is charged. Keys go in `backend/.env`; the callback URL to register is `/api/v1/payments/webhook/campay`. |
 | **SMS/email OTP** | Codes are issued but not delivered; sandbox returns them. |
-| **iOS** | Configured for iOS 13+ (Info.plist background audio & ATS set, Podfile created). StoreKit IAP (Guideline 3.1.1) and macOS Xcode environment required for App Store release. |
+| **iOS** | Configured for iOS 15+ (Info.plist background audio & ATS set, Podfile created). StoreKit IAP (Guideline 3.1.1) and macOS Xcode environment required for App Store release. |
 | **Word-sync for uploaded recordings** | Timings are estimated from the clip's length. Exact per-word timing needs forced alignment. |
 
 ---
@@ -114,7 +114,7 @@ The core application code in `frontend/lib` (Flutter/Dart) is cross-platform and
 1. **Native iOS Manifests & Background Playback**:
    - [`frontend/ios/Runner/Info.plist`](file:///home/asim/scm/xconnio/lyrr_platform/frontend/ios/Runner/Info.plist): Configured with `UIBackgroundModes: ["audio"]` to keep audiobooks and TTS narration playing when the screen is locked or the app is minimized.
    - **App Transport Security (ATS)**: Configured with `NSAppTransportSecurity` to permit network calls and audio streaming over the current plain HTTP backend server address (`http://100.27.229.125:8080`).
-   - [`frontend/ios/Podfile`](file:///home/asim/scm/xconnio/lyrr_platform/frontend/ios/Podfile): Standardized with iOS 13.0 deployment target and CocoaPods plugin hooks.
+   - [`frontend/ios/Podfile`](file:///home/asim/scm/xconnio/lyrr_platform/frontend/ios/Podfile): Standardized with iOS 15.0 deployment target and CocoaPods plugin hooks.
 
 2. **App Store Payment Compliance (Guideline 3.1.1)**:
    - On Android and Web, Lyrr sells pay-per-listen audio tokens via Campay (Orange Money / MTN MoMo / Credit Card).

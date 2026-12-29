@@ -2,16 +2,17 @@
 Authentication endpoints
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from datetime import timedelta
 
 from app.core.database import get_db
 from app.core.security import (
     verify_password, get_password_hash, create_access_token,
-    create_refresh_token, decode_token, generate_device_fingerprint
+    create_refresh_token, decode_token, generate_device_fingerprint,
+    matches_password, password_fingerprint
 )
 from app.core.config import settings
 from app.core.rate_limit import limiter
@@ -25,6 +26,10 @@ from app.schemas.auth import (
 router = APIRouter()
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+
+
+def _session_claims(user: User) -> dict:
+    return {"sub": user.id, "pwd": password_fingerprint(user.hashed_password)}
 
 
 async def get_current_user(
@@ -50,6 +55,10 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     
     if user is None or not user.is_active:
+        raise credentials_exception
+
+    # Signed in before the password was changed.
+    if not matches_password(payload, user.hashed_password):
         raise credentials_exception
     
     return user
@@ -161,8 +170,8 @@ async def login(
         )
     
     # Create tokens
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
     
     return {
         "access_token": access_token,
@@ -196,8 +205,8 @@ async def login_form(
             detail="Account is deactivated"
         )
     
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
     
     return {
         "access_token": access_token,
@@ -232,10 +241,16 @@ async def refresh_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive"
         )
+
+    if not matches_password(payload, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token"
+        )
     
     # Create new tokens
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
     
     return {
         "access_token": access_token,
@@ -256,6 +271,7 @@ async def logout(current_user: User = Depends(get_current_active_user)):
 async def forgot_password(
     request: Request,
     reset_request: PasswordResetRequest,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db)
 ):
     """Request password reset. Sends a time-limited reset link by email
@@ -268,14 +284,20 @@ async def forgot_password(
 
     if user:
         reset_token = create_access_token(
-            data={"sub": user.id, "type": "password_reset"},
+            data={
+                "sub": user.id,
+                "type": "password_reset",
+                "pwd": password_fingerprint(user.hashed_password),
+            },
             expires_delta=timedelta(minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES),
         )
-        reset_url = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
+        # In the fragment, not the query, so the token stays out of access logs.
+        reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password#token={reset_token}"
 
         if settings.VERIFICATION_MODE == "live":
             from app.services.email import send_password_reset_email
-            await send_password_reset_email(user.email, reset_url)
+            # After the response, so timing does not reveal registered emails.
+            background_tasks.add_task(send_password_reset_email, user.email, reset_url)
         elif settings.expose_dev_tokens:
             # Local-dev only: expose the token so the flow can be completed
             # without an SMTP server. Never enabled in production.
@@ -300,7 +322,7 @@ async def reset_password(
     user_id = payload.get("sub")
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if not user:
+    if not user or not matches_password(payload, user.hashed_password):
         raise HTTPException(status_code=400, detail="Invalid or expired reset token")
 
     user.hashed_password = get_password_hash(data.new_password)
@@ -356,8 +378,8 @@ async def social_login(
     elif not user.is_active:
         raise HTTPException(status_code=403, detail="Account is deactivated")
 
-    access_token = create_access_token(data={"sub": user.id})
-    refresh_token = create_refresh_token(data={"sub": user.id})
+    access_token = create_access_token(data=_session_claims(user))
+    refresh_token = create_refresh_token(data=_session_claims(user))
 
     return {
         "access_token": access_token,
@@ -373,11 +395,27 @@ async def get_me(current_user: User = Depends(get_current_active_user)):
     return current_user
 
 
+async def _verification_user(channel: str, target: str, db: AsyncSession) -> User | None:
+    if channel == "phone":
+        query = select(User).where(User.phone == target)
+    else:
+        # Emails are stored as typed at registration, so ignore case but prefer
+        # an exact match should two accounts differ only by case.
+        query = (
+            select(User)
+            .where(func.lower(User.email) == target.lower())
+            .order_by((User.email == target).desc())
+            .limit(1)
+        )
+    return (await db.execute(query)).scalar_one_or_none()
+
+
 @router.post("/verify/request", response_model=VerifyResponse)
 @limiter.limit("5/minute")
 async def request_verification(
     request: Request,
     data: VerifyRequest,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
     """Request an OTP for email or phone verification (FRS §4).
@@ -396,20 +434,15 @@ async def request_verification(
         raise HTTPException(status_code=400, detail="target is required")
 
     # The OTP must map to an existing user account.
-    if channel == "email":
-        result = await db.execute(select(User).where(User.email == target.lower()))
-    else:
-        result = await db.execute(select(User).where(User.phone == target))
-    user = result.scalar_one_or_none()
-    if not user:
-        # Do not reveal account existence
-        raise HTTPException(status_code=404, detail="No account found for this target")
+    user = await _verification_user(channel, target, db)
+    code = ""
+    if user:
+        code = await verification.request_otp(channel, target, db, background_tasks)
+        await db.commit()
 
-    code = await verification.request_otp(channel, target, db)
-    await db.commit()
-
+    # Same answer either way, so the reply does not reveal which accounts exist.
     return {
-        "message": f"Verification code sent to {channel}",
+        "message": f"If the account exists, a verification code has been sent to the {channel}",
         "verified": False,
         "expires_in": verification.OTP_TTL_SECONDS,
         # Local-dev only: echo the OTP so the flow can be completed without an
@@ -437,14 +470,13 @@ async def confirm_verification(
         raise HTTPException(status_code=400, detail="target is required")
 
     if not await verification.verify_otp(channel, target, data.code, db):
+        # Keep the failed-attempt count: the error below rolls the session back,
+        # which would allow unlimited guesses.
+        await db.commit()
         raise HTTPException(status_code=400, detail="Invalid or expired verification code")
 
     # Mark the channel verified on the matching account.
-    if channel == "email":
-        result = await db.execute(select(User).where(User.email == target.lower()))
-    else:
-        result = await db.execute(select(User).where(User.phone == target))
-    user = result.scalar_one_or_none()
+    user = await _verification_user(channel, target, db)
     if not user:
         raise HTTPException(status_code=404, detail="No account found for this target")
 

@@ -66,6 +66,24 @@ def create_access_token(data: Dict[str, Any], expires_delta: Optional[timedelta]
     return encoded_jwt
 
 
+def password_fingerprint(hashed_password: Optional[str]) -> str:
+    """Identify the current password without revealing its hash.
+
+    Login and reset tokens carry it, so they stop working once the password
+    changes.
+    """
+    return hmac.new(
+        settings.SECRET_KEY.encode(), (hashed_password or "").encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def matches_password(payload: Dict[str, Any], hashed_password: Optional[str]) -> bool:
+    """Whether a token was issued for the account's current password."""
+    return hmac.compare_digest(
+        str(payload.get("pwd", "")), password_fingerprint(hashed_password)
+    )
+
+
 def create_refresh_token(data: Dict[str, Any]) -> str:
     """Create JWT refresh token"""
     to_encode = data.copy()
@@ -87,6 +105,7 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
 def create_media_token(
     book_id: str,
     user_id: str,
+    hashed_password: Optional[str],
     expires_delta: Optional[timedelta] = None,
 ) -> str:
     """Create a short-lived, book-scoped token for audio streaming.
@@ -111,6 +130,7 @@ def create_media_token(
         "sub": user_id,
         "book_id": book_id,
         "type": "media",
+        "pwd": password_fingerprint(hashed_password),
     }
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.MEDIA_TOKEN_EXPIRE_MINUTES)

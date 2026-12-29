@@ -17,6 +17,9 @@ enum AuthState {
   unauthenticated,
 }
 
+/// Outcome of a token refresh. Only [refused] means the session is over.
+enum _Refresh { renewed, refused, unavailable }
+
 /// Authentication service
 class AuthService extends ChangeNotifier {
   final SharedPreferences _prefs;
@@ -24,6 +27,8 @@ class AuthService extends ChangeNotifier {
   UserModel? _currentUser;
   AuthTokens? _tokens;
   String? _deviceId;
+  bool _handlingRejection = false;
+  Future<_Refresh>? _refreshing;
 
   AuthService({required SharedPreferences prefs}) : _prefs = prefs {
     _initialize();
@@ -55,8 +60,9 @@ class AuthService extends ChangeNotifier {
         
         if (_tokens!.isExpired) {
           // Try to refresh
-          final refreshed = await _refreshToken();
-          if (!refreshed) {
+          if (await _refreshToken() == _Refresh.refused) {
+            _tokens = null;
+            _currentUser = null;
             await clearTokens();
             _state = AuthState.unauthenticated;
           } else {
@@ -208,37 +214,73 @@ class AuthService extends ChangeNotifier {
     } catch (e) {
       // Ignore errors during logout
     } finally {
-      await clearTokens();
-      _currentUser = null;
-      _tokens = null;
-      _state = AuthState.unauthenticated;
-      notifyListeners();
+      await _endSession();
     }
   }
 
-  /// Refresh access token
-  Future<bool> _refreshToken() async {
-    if (_tokens == null) return false;
+  /// Sign out on this device only, without calling the server.
+  Future<void> _endSession() async {
+    _currentUser = null;
+    _tokens = null;
+    _state = AuthState.unauthenticated;
+    await clearTokens();
+    notifyListeners();
+  }
 
+  /// The server refused [accessToken], for example because the password was
+  /// changed on another device. Renew the session, or sign out if the server
+  /// refuses that too. Being offline is not a refusal.
+  Future<void> handleRejectedToken(String accessToken) async {
+    if (_handlingRejection || _tokens?.accessToken != accessToken) return;
+    _handlingRejection = true;
+    try {
+      final result = await _refreshToken();
+      if (result == _Refresh.refused && _tokens?.accessToken == accessToken) {
+        await _endSession();
+      }
+    } finally {
+      _handlingRejection = false;
+    }
+  }
+
+  /// Refresh access token. Callers at the same time share one request.
+  Future<_Refresh> _refreshToken() =>
+      _refreshing ??= _requestRefresh().whenComplete(() => _refreshing = null);
+
+  Future<_Refresh> _requestRefresh() async {
+    final session = _tokens;
+    if (session == null) return _Refresh.unavailable;
+
+    var result = _Refresh.unavailable;
+    AuthTokens? renewed;
     try {
       final client = ApiClient(authService: this);
-      
+
       final response = await client.post<Map<String, dynamic>>(
         ApiEndpoints.refresh,
-        body: {'refresh_token': _tokens!.refreshToken},
+        body: {'refresh_token': session.refreshToken},
         requiresAuth: false,
       );
 
       if (response.success && response.data != null) {
-        _tokens = AuthTokens.fromJson(response.data!);
-        await _saveTokens();
-        return true;
+        renewed = AuthTokens.fromJson(response.data!);
+        result = _Refresh.renewed;
       }
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) result = _Refresh.refused;
     } catch (e) {
       // Refresh failed
     }
 
-    return false;
+    // Signed out, or signed in as someone else, while waiting: this answer
+    // belongs to a session that is gone.
+    if (!identical(_tokens, session)) return _Refresh.unavailable;
+
+    if (renewed != null) {
+      _tokens = renewed;
+      await _saveTokens();
+    }
+    return result;
   }
 
   /// Get access token (with auto-refresh)
@@ -246,11 +288,15 @@ class AuthService extends ChangeNotifier {
     if (_tokens == null) return null;
 
     if (_tokens!.needsRefresh) {
-      final refreshed = await _refreshToken();
-      if (!refreshed) {
-        await logout();
+      final session = _tokens;
+      final result = await _refreshToken();
+      if (result == _Refresh.refused && identical(_tokens, session)) {
+        // Not logout(): that calls the server, which asks for a token again.
+        await _endSession();
         return null;
       }
+      // Offline or a server error: stay signed in so downloads keep working.
+      if (_tokens?.isExpired ?? true) return null;
     }
 
     return _tokens?.accessToken;

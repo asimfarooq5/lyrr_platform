@@ -12,6 +12,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Pinned: newer stable releases raise the minimum Gradle version and break the
+# Android build. Upgrade together with frontend/android.
+env:
+  FLUTTER_VERSION: "3.47.8"
+
 jobs:
   # Detect modified paths so we only run relevant jobs
   detect-changes:
@@ -113,6 +118,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
           cache-key: "flutter-:os:-:channel:-:version:-:arch:-:hash:"
 
@@ -168,7 +174,7 @@ jobs:
     name: Frontend iOS Build (macOS)
     needs: detect-changes
     if: needs.detect-changes.outputs.frontend == 'true' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-13
+    runs-on: macos-15-intel
     continue-on-error: true
 
     steps:
@@ -179,6 +185,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
       - name: Install Flutter dependencies
@@ -193,6 +200,10 @@ jobs:
           key: ${{ runner.os }}-pods-${{ hashFiles('frontend/ios/Podfile') }}
           restore-keys: |
             ${{ runner.os }}-pods-
+
+      # The Podfile needs the iOS engine files, which are not in the SDK download.
+      - name: Download iOS engine files
+        run: flutter precache --ios
 
       - name: Install CocoaPods dependencies
         run: |

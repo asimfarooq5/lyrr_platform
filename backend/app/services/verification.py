@@ -23,6 +23,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from fastapi import BackgroundTasks
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,7 +55,26 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-async def request_otp(channel: str, target: str, db: AsyncSession) -> str:
+async def _deliver_otp(channel: str, target: str, code: str) -> None:
+    if channel == "email":
+        from app.services.email import send_otp_email
+        sent = await send_otp_email(target, code)
+    else:
+        from app.services.sms import send_otp_sms
+        sent = await send_otp_sms(target, code)
+    if not sent:
+        logger.warning(
+            "OTP for %s %s could not be delivered (gateway not configured or failed)",
+            channel, target,
+        )
+
+
+async def request_otp(
+    channel: str,
+    target: str,
+    db: AsyncSession,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> str:
     """Issue an OTP for the channel/target and deliver it.
 
     Returns the code in sandbox mode (so local flows can complete), otherwise
@@ -87,20 +107,18 @@ async def request_otp(channel: str, target: str, db: AsyncSession) -> str:
             logger.debug("Redis OTP mirror failed (non-fatal)", exc_info=True)
 
     if getattr(settings, "VERIFICATION_MODE", "sandbox") == "live":
-        if channel == "email":
-            from app.services.email import send_otp_email
-            sent = await send_otp_email(target, code)
+        if background_tasks is not None:
+            background_tasks.add_task(_deliver_otp, channel, target, code)
         else:
-            from app.services.sms import send_otp_sms
-            sent = await send_otp_sms(target, code)
-        if not sent:
-            logger.warning(
-                "OTP for %s %s could not be delivered (gateway not configured or failed)",
-                channel, target,
-            )
+            await _deliver_otp(channel, target, code)
         return ""
 
-    logger.info("OTP for %s %s: %s (sandbox)", channel, target, code)
+    if settings.ENVIRONMENT == "production":
+        logger.warning(
+            "OTP for %s %s was not delivered: VERIFICATION_MODE is sandbox", channel, target
+        )
+    else:
+        logger.info("OTP for %s %s: %s (sandbox)", channel, target, code)
     return code
 
 

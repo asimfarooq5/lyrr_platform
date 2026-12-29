@@ -135,7 +135,7 @@ async def start_listen(
 
     await db.commit()
 
-    token = create_media_token(book_id, current_user.id)
+    token = create_media_token(book_id, current_user.id, current_user.hashed_password)
     separator = "&" if "?" in media.audio_url else "?"
     return {
         "audio_url": f"{media.audio_url}{separator}token={token}",

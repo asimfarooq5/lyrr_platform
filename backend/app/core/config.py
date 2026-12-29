@@ -132,13 +132,13 @@ class Settings(BaseSettings):
     SMS_API_KEY: Optional[str] = None
     SMS_SENDER_ID: str = "LYRR"
 
-    # Password reset links point back at the client app / web portal.
-    FRONTEND_URL: str = "http://localhost:8080"
+    # Public origin of the /reset-password page: this API, or nginx in front.
+    FRONTEND_URL: str = "http://localhost:8000"
     PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 30
 
     # This API's own publicly reachable base URL - used for server-to-server
     # gateway callbacks (e.g. Orange Money's notif_url), which must hit this
-    # backend, not the frontend/web portal that FRONTEND_URL points at.
+    # backend; FRONTEND_URL is only used for links opened by people.
     PUBLIC_API_URL: str = "http://localhost:8000"
 
     # Bypass per-book purchase checks so all published books are readable

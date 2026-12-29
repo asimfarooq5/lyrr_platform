@@ -104,7 +104,7 @@ def mp3_duration_seconds(path: str) -> Optional[float]:
                         frames = struct.unpack(">I", probe[idx + 8:idx + 12])[0]
                     break
 
-            samples_per_frame = {1: 1152, 2: 1152, 3: 384}[layer]
+            samples_per_frame = {1: 384, 2: 1152, 3: 1152}[layer]
             if version in (2, 25) and layer == 3:
                 samples_per_frame = 576
 

@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import decode_token
+from app.core.security import decode_token, matches_password
 from app.models.book import BookMedia, UserBook
 from app.models.content import UserSubscription
 from app.models.user import User
@@ -140,7 +140,9 @@ async def resolve_media_identity(request, db: AsyncSession):
     if cookie:
         payload = decode_token(cookie)
         if payload and payload.get("type") == "admin":
-            return ADMIN
+            user = await _user_from_token(db, payload)
+            if user and user.is_admin and matches_password(payload, user.hashed_password):
+                return ADMIN
 
     # Mobile / web app bearer token.
     auth_header = request.headers.get("Authorization", "")
@@ -148,7 +150,7 @@ async def resolve_media_identity(request, db: AsyncSession):
         payload = decode_token(auth_header[7:])
         if payload and payload.get("type") in ("access", "admin"):
             user = await _user_from_token(db, payload)
-            if user:
+            if user and matches_password(payload, user.hashed_password):
                 return user
 
     # Book-scoped media token carried in the URL (players, downloader).
@@ -157,7 +159,7 @@ async def resolve_media_identity(request, db: AsyncSession):
         payload = decode_token(query_token)
         if payload and payload.get("type") == "media":
             user = await _user_from_token(db, payload)
-            if user:
+            if user and matches_password(payload, user.hashed_password):
                 return user
 
     raise HTTPException(status_code=401, detail="Authentication required to access media")
