@@ -174,7 +174,7 @@ jobs:
     name: Frontend iOS Build (macOS)
     needs: detect-changes
     if: needs.detect-changes.outputs.frontend == 'true' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     continue-on-error: true
 
     steps:
